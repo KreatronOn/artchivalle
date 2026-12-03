@@ -1,18 +1,14 @@
 import json
 from pathlib import Path
 
-from tiktok_archive_common import load_state, process_links, log, show_errors, backup_state
-
-EXPORT_FILE = Path("user_data_tiktok.json")
+from tiktok_archive_common import load_state, process_links, log, show_errors, backup_state, load_tiktok_export
 
 log("Starting download from user_data")
-
-if not EXPORT_FILE.exists():
-    log(f"File {EXPORT_FILE} not found.", 1)
-    exit(1)
     
-with open(EXPORT_FILE, "r", encoding="utf-8") as f:
-    data = json.load(f)
+data = load_tiktok_export()
+if data is None:
+    log(f"export file empty", 1)
+    exit(1)
 
 likes = data["Likes and Favorites"]["Like List"]["ItemFavoriteList"]
 links = [i["link"] for i in likes]

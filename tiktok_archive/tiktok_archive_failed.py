@@ -3,8 +3,8 @@ import json
 import time
 
 from tiktok_archive_common import (
-    STATE_FILE, RESOLVED_ERR, COOKIE_ERR, COOKIE_FILE,
-    load_state, clear_error, process_links, log, show_errors, backup_state
+    STATE_FILE, RESOLVED_ERR, COOKIE_ERR, COOKIE_FILE, EXPORT_FILE,
+    load_state, clear_error, process_links, log, show_errors, backup_state, load_tiktok_export
 )
 
 parser = argparse.ArgumentParser(description="Retry resolved TikTok downloads.")
@@ -49,15 +49,16 @@ if args.run_try:
     else:
         start_time = time.time()
 
-        EXPORT_FILE = "user_data_tiktok.json"
-        with open(EXPORT_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        
-        likes = data["Likes and Favorites"]["Like List"]["ItemFavoriteList"]
-        like_dates = {i["link"]: i["date"][:10].replace("-", "") for i in likes}
-
         state = load_state()
-        process_links(m_resolved_links, state, like_dates=like_dates, retry_failed_only=True)
+        data = load_tiktok_export()        
+
+        if data is not None:
+            likes = data["Likes and Favorites"]["Like List"]["ItemFavoriteList"]
+            like_dates = {i["link"]: i["date"][:10].replace("-", "") for i in likes}
+
+            process_links(m_resolved_links, state, like_dates=like_dates, retry_failed_only=True)
+        else:
+            process_links(m_resolved_links, state, retry_failed_only=True)
 
 ################################################################ cookie
 
@@ -86,15 +87,17 @@ if args.run_try:
     else:
         start_time = time.time()
 
-        EXPORT_FILE = "user_data_tiktok.json"
-        with open(EXPORT_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        
-        likes = data["Likes and Favorites"]["Like List"]["ItemFavoriteList"]
-        like_dates = {i["link"]: i["date"][:10].replace("-", "") for i in likes}
-
         state = load_state()
-        process_links(cook_m_resolved_links, state, like_dates=like_dates, retry_failed_only=True, cookie_file=COOKIE_FILE)
+        data = load_tiktok_export()        
+
+        if data is not None:
+            likes = data["Likes and Favorites"]["Like List"]["ItemFavoriteList"]
+            like_dates = {i["link"]: i["date"][:10].replace("-", "") for i in likes}
+
+            process_links(cook_m_resolved_links, state, like_dates=like_dates, retry_failed_only=True, cookie_file=COOKIE_FILE)
+        else:
+            process_links(cook_m_resolved_links, state, retry_failed_only=True, cookie_file=COOKIE_FILE)
+
 else:
     log("[Dry Run] Found matching links above. Run your script with '--try' to execute downloads.", 2)
 

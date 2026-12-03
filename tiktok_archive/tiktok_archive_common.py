@@ -23,6 +23,8 @@ BASE_DIR = Path(__file__).resolve().parent
 SETTINGS = BASE_DIR / "settings.json"
 COOKIE_FILE = parent_dir / "cookies.txt"
 SETTINGS_TEMPLATE = BASE_DIR / "settings_default.json"
+EXPORT_FILE = BASE_DIR / "user_data_tiktok.json"
+
 
 if not SETTINGS.exists():
     log(f"Settings file not found at {SETTINGS}", 3)
@@ -369,3 +371,10 @@ def backup_state():
             cwd=tmp, check=True, capture_output=True,
         )
     log(f"State backed up: {stamp}")
+
+def load_tiktok_export():
+    if not EXPORT_FILE.exists():
+        log("export file not found", 3)
+        return None
+    with open(EXPORT_FILE, "r", encoding="utf-8") as f:
+        return json.load(f)
