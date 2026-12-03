@@ -1,11 +1,9 @@
 import yt_dlp
 
 from tiktok_archive_common import (
-    ERR_LEN_CAP, username, know_likes_stop, max_liked_videos,
+    ERR_LEN_CAP, username, know_likes_stop, max_liked_videos, LIKED_URL,
     load_state, known_ids, video_id, process_links, log, show_errors, backup_state
 )
-
-LIKED_URL = f"https://www.tiktok.com/@{username}/liked"
 
 log("Starting download from cookie")
 

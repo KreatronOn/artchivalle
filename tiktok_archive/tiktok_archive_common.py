@@ -91,6 +91,10 @@ COOKIE_ERR = [
     "[K] This post may not be comfortable for some audiences. Log in for access. Use --cookies-from-browser or --cookies for the authentication.",
 ]
 
+FAV_URL = f"https://www.tiktok.com/@{username}/favorites"
+LIKED_URL = f"https://www.tiktok.com/@{username}/liked"
+
+
 def clear_error(msg:str) -> str:
     for known in KNOWN_ERR:
         if known in msg:
