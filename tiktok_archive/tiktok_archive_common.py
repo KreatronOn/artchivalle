@@ -22,10 +22,11 @@ REQUIRED_TOOLS = ["ffmpeg", "ffprobe", "gallery-dl"]
 BASE_DIR = Path(__file__).resolve().parent
 SETTINGS = BASE_DIR / "settings.json"
 COOKIE_FILE = parent_dir / "cookies.txt"
+SETTINGS_TEMPLATE = BASE_DIR / "settings_default.json"
 
 if not SETTINGS.exists():
-    log(f"Settings file not found at {SETTINGS}", 1)
-    sys.exit()
+    log(f"Settings file not found at {SETTINGS}", 3)
+    shutil.copy(SETTINGS_TEMPLATE, SETTINGS)
 with open(SETTINGS, "r", encoding="UTF-8") as f:
     settings = json.load(f)
 

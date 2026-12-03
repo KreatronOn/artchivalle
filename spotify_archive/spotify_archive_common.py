@@ -32,10 +32,11 @@ MISSING_LINK = BASE_DIR / "missing_links.json"
 BACKUP_ARCHIVE = BASE_DIR / "backups.7z"
 CACHE = BASE_DIR / "cache"
 MANUAL = BASE_DIR / "manual"
+SETTINGS_TEMPLATE = BASE_DIR / "settings_template.json"
 
 if not SETTINGS.exists():
-    log("Settings file not found", 1)
-    sys.exit(1)
+    log("Settings file not found", 3)
+    shutil.copy(SETTINGS_TEMPLATE, SETTINGS)
 with open(SETTINGS, "r", encoding="UTF-8") as f:
     settings = json.load(f)
 
@@ -59,8 +60,10 @@ KNOWN_ERR:list = [
     "AudioProviderError: ERROR: [youtube]",
     "Sign in to confirm you",
 ]
-COOKIE_ERR:list = [
+RETRY_ERR:list = [
     "AudioProviderError: YT-DLP download error",
+]
+COOKIE_ERR:list = [
     "Sign in to confirm you",
 ]
 

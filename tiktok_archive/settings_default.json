@@ -1,6 +1,6 @@
 {
   "output_path": "tiktoks",
-  "username": "-",
+  "username": "yes",
   "base_wait": 10,
   "delta_wait": 5,
   "max_downloads_per_run": 900,

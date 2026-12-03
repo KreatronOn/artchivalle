@@ -1,10 +1,11 @@
 import sys
 from spotify_archive_common import (
-    COOKIE_FILE, COOKIE_ERR, load_state, save_list, write_missing, rebuild_playlists, find_in_pool, apply_metadata, log,
+    COOKIE_FILE, COOKIE_ERR,
+    RETRY_ERR, load_state, save_list, write_missing, rebuild_playlists, find_in_pool, apply_metadata, log,
     show_errors, extract_meta_from_file, run_spotdl_download, backup_state
 )
 
-log("Retrying tracks with cookie file")
+log("Retrying failed tracks")
 
 state = load_state()
 ids = state["songs"]
@@ -13,22 +14,21 @@ playlists = state["playlists"]
 retrys:list = []
 
 if not COOKIE_FILE.exists():
-    log(f"Cookies file '{COOKIE_FILE}' not found! Cannot retry cookie-restricted tracks.", 1)
-    sys.exit(1)
+    log(f"Cookies file '{COOKIE_FILE}' not found! Cannot retry cookie-restricted tracks.", 3)
 
 for key, value in ids.items():
     if value["status"] == "no_audio":
         error_msg = value.get("error_msg", "")
-        if any(err in error_msg for err in COOKIE_ERR):
+        if any(err in error_msg for err in COOKIE_ERR) or any(err in error_msg for err in RETRY_ERR):
             retrys.append(key)
 
-log(f"Found {len(retrys)} track(s) to retry with cookies.")
+log(f"Found {len(retrys)} track(s) to retry")
 
 success_count = 0
 for track_id in retrys:
     info = ids[track_id]
     name = f"{info['artist']} - {info['title']}"
-    log(f"Retrying with cookies: {name}")
+    log(f"Retrying: {name}")
 
     existing_file = find_in_pool(track_id)
     meta = info.get("metadata") or (extract_meta_from_file(existing_file, info) if existing_file else None)
@@ -66,7 +66,7 @@ for track_id in retrys:
         output = (result.stdout + result.stderr).strip()
         log(f"Retry failed: {output[-300:]}", 2)
 
-log(f"Finished cookie retry round: {success_count} succeeded out of {len(retrys)}.")
+log(f"Finished retry round: {success_count} / {len(retrys)}.")
 
 write_missing(ids)
 
