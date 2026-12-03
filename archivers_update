@@ -1,0 +1,5 @@
+sudo pip install -U "yt-dlp[default]" --break-system-packages
+
+yt-dlp
+ffmpeg
+spotdl

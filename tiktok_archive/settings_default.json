@@ -1,0 +1,13 @@
+{
+  "output_path": "tiktoks",
+  "username": "-",
+  "base_wait": 10,
+  "delta_wait": 5,
+  "max_downloads_per_run": 900,
+  "max_consecutive_fails": 10,
+  "stop_after_x_known_liked_videos": 10,
+  "max_scaned_liked_videos": 1000,
+  "retries": 20,
+  "fragment_retries": 20,
+  "ratelimit": 0
+}

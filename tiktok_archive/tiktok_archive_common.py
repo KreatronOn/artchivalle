@@ -1,0 +1,370 @@
+import json
+import os
+import random
+import re
+import subprocess
+import time
+import shutil
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+import yt_dlp
+
+# Get the parent directory (one level up) and add it to sys.path
+parent_dir = Path(__file__).resolve().parent.parent
+sys.path.append(str(parent_dir))
+from archive_common import log
+
+REQUIRED_TOOLS = ["ffmpeg", "ffprobe", "gallery-dl"]
+
+BASE_DIR = Path(__file__).resolve().parent
+SETTINGS = BASE_DIR / "settings.json"
+COOKIE_FILE = parent_dir / "cookies.txt"
+
+if not SETTINGS.exists():
+    log(f"Settings file not found at {SETTINGS}", 1)
+    sys.exit()
+with open(SETTINGS, "r", encoding="UTF-8") as f:
+    settings = json.load(f)
+
+out_dir_setting = settings["output_path"]
+out_dir = str(BASE_DIR / out_dir_setting) if not Path(out_dir_setting).is_absolute() else out_dir_setting
+username = settings["username"]
+base_wait = settings["base_wait"]
+delta_wait = settings["delta_wait"]
+max_per_run = settings["max_downloads_per_run"]
+max_consecutive_fails = settings["max_consecutive_fails"]
+know_likes_stop = settings["stop_after_x_known_liked_videos"]
+max_liked_videos = settings["max_scaned_liked_videos"]
+
+ytdlp_retries = settings["retries"]
+ytdlp_fragment_retries = settings["fragment_retries"]
+ytdlp_ratelimit = settings["ratelimit"]
+
+
+STATE_FILE = BASE_DIR / "done.json"
+BACKUP_ARCHIVE = BASE_DIR / "backups.7z"
+
+AUDIO_EXTS = {".mp3", ".m4a", ".aac", ".opus", ".ogg"}
+
+ERR_LEN_CAP = 400
+KNOWN_ERR = [
+    #retry after some update
+    "Your IP address is blocked from accessing this post",
+    "Video not available, status code 10240;",
+    "Video not available, status code 10231;",
+    "You do not have permission to view this post. Log into an account that has access. Use --cookies-from-browser or --cookies for the authentication.",
+    #retry when with cookies
+    "This post may not be comfortable for some audiences. Log in for access. Use --cookies-from-browser or --cookies for the authentication.",
+    #retry
+    "Video not available, status code 10101;",
+    "[downloader.http][warning] '404 Not Found'",
+    "[downloader.http][warning] NameResolutionError: Failed to resolve 'p16-common-sign.tiktokcdn-eu.com' ([Errno -2] Name or service not known)",
+    "[tiktok][info] No results for https://www.tiktok.com",
+    "Slideshow detected but the photo download failed (audio-only file deleted)",
+    "Unable to download webpage: Failed to perform, curl: (6) Could not resolve host: www.tiktok.com",
+    "Unable to download webpage: Failed to perform, curl: (28) Connection timed out after",
+    "Unable to download webpage: Failed to perform, curl: (35) TLS connect error: error:10000438:SSL",
+    "Failed to resolve 'sf16-music.tiktokcdn-eu.com' ([Errno -2] Name or service not known)",
+    #fix in code (delete later?)
+    "No video formdats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q=",
+    #unsorted
+]
+RESOLVED_ERR = [
+    "[K] Video not available, status code 10101;",
+    "[K] [downloader.http][warning] '404 Not Found'",
+    "[K] [downloader.http][warning] NameResolutionError: Failed to resolve 'p16-common-sign.tiktokcdn-eu.com' ([Errno -2] Name or service not known)",
+    "[K] [tiktok][info] No results for https://www.tiktok.com",
+    "[K] Slideshow detected but the photo download failed (audio-only file deleted)",
+    "[K] Unable to download webpage: Failed to perform, curl: (6) Could not resolve host: www.tiktok.com",
+    "[K] Unable to download webpage: Failed to perform, curl: (28) Connection timed out after",
+    "[K] Unable to download webpage: Failed to perform, curl: (35) TLS connect error: error:10000438:SSL",
+    "[K] Failed to resolve 'sf16-music.tiktokcdn-eu.com' ([Errno -2] Name or service not known)",
+    "[K] No video formats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q=",
+]
+COOKIE_ERR = [
+    "[K] This post may not be comfortable for some audiences. Log in for access. Use --cookies-from-browser or --cookies for the authentication.",
+]
+
+def clear_error(msg:str) -> str:
+    for known in KNOWN_ERR:
+        if known in msg:
+            return "[K] "+known
+    return "[U] "+msg
+
+def load_state() -> dict:
+    if STATE_FILE.exists():
+        log(f"Loading state file from {STATE_FILE}...")
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    log(f"State file {STATE_FILE} not found. Initializing empty state.", 3)
+    return {"completed": {}, "failed": {}}
+
+def save_state(state: dict, logg:bool = False):
+    tmp = STATE_FILE.with_suffix(".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, STATE_FILE)
+
+    if logg:
+        log(f"State save successful, ({len(state.get('completed', {}))} completed).")
+
+def now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+def video_id(link: str) -> str:
+    m = re.search(r"(\d{15,})", link)
+    return m.group(1) if m else link
+
+def known_ids(state: dict) -> set:
+    return {video_id(l) for l in state["completed"]} | {video_id(l) for l in state["failed"]}
+
+def looks_like_slideshow(path) -> bool:
+    """True only if the download is audio-only (no real video stream)."""
+    path = Path(path)
+    if path.suffix.lower() in AUDIO_EXTS:
+        return True
+    # an .mp4 can also hold only audio, so ask ffprobe which streams the file has
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v",
+         "-show_entries", "stream=index:stream_disposition=attached_pic",
+         "-of", "json", str(path)],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        return False                      # unreadable file: don't guess
+    try:
+        streams = json.loads(result.stdout).get("streams", [])
+    except json.JSONDecodeError:
+        log(f"ffprobe check failed for {path} (return code {result.returncode}). Assuming video.", 2)
+        return False
+    # a cover image embedded in an audio file shows up as a "video" stream, so ignore those
+    real_video = [s for s in streams if not s.get("disposition", {}).get("attached_pic")]
+    return len(real_video) == 0
+
+def _natural_key(p: Path):
+    # sorts "2" before "10", whatever padding gallery-dl uses
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", p.name)]
+
+def download_photo_post(uploader: str, vid: str, folder_name: str, cookie_file=None,
+                        url: str | None = None) -> tuple[bool, str | None]:
+    """Download a photo post into <folder_name>/ as 0.<audio ext>, 1.jpg, 2.jpg, ..."""
+    if url is None:                                                       # NEW
+        if not uploader:
+            return False
+        url = f"https://www.tiktok.com/@{uploader}/photo/{vid}"
+
+    log(f"Starting photo post download for ID {vid}")
+    
+    target = Path(out_dir) / folder_name
+    tmp = Path(out_dir) / (folder_name + ".part")   # download here first, rename after
+    shutil.rmtree(tmp, ignore_errors=True)       # leftovers from a crashed run
+    tmp.mkdir(parents=True, exist_ok=True)
+
+    cmd = ["gallery-dl", "-D", str(tmp), url]
+    if cookie_file:
+        cmd[1:1] = ["--cookies", cookie_file]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+
+    files = sorted((f for f in tmp.iterdir() if f.is_file()), key=_natural_key)
+    if result.returncode != 0 or not files:
+        err_msg = (result.stderr or result.stdout).strip()
+        log(f"gallery-dl failed for {vid}: {(result.stderr or result.stdout).strip()[:ERR_LEN_CAP]}", 1)
+        shutil.rmtree(tmp, ignore_errors=True)
+        return False, err_msg
+
+    audio = [f for f in files if f.suffix.lower() in AUDIO_EXTS]
+    images = [f for f in files if f.suffix.lower() not in AUDIO_EXTS]
+
+    target.mkdir(parents=True, exist_ok=True)
+    for k, f in enumerate(audio):                 # normally exactly one
+        name = "0" if k == 0 else f"0_{k}"
+        f.rename(target / f"{name}{f.suffix.lower()}")
+    for i, f in enumerate(images, 1):
+        f.rename(target / f"{i}{f.suffix.lower()}")
+    shutil.rmtree(tmp, ignore_errors=True)
+
+    log(f"Successfully downloaded {len(files)} files for photo post {vid}.")
+
+    return True, None
+
+def check_tools():
+    missing = [t for t in REQUIRED_TOOLS if shutil.which(t) is None]
+    if missing:
+        log(f"Missing tools: {', '.join(missing)}. Install them before running.")
+        raise SystemExit(f"Missing tools: {', '.join(missing)}. Install them before running.")
+
+def show_errors():
+    failed:dict = load_state()["failed"]
+
+    ufailed:dict = {}
+    for key, value in failed.items():
+        cleared_error:str = clear_error(value["error"])
+        if not any(cleared_error in sublist for sublist in ufailed) :
+            ufailed[cleared_error] = [key, 1]
+        else:
+            ufailed[cleared_error][1] += 1
+
+    log("Errors:")
+    for key, value in ufailed.items():
+        print("\t---------------------------------")
+        print("\t"+key)
+        print("\t"+str(value[1]))
+
+
+def process_links(links: list, state: dict, cookie_file: str | None = None,
+                  like_dates: dict | None = None, retry_failed_only: bool = False):
+    """Unified function to download links or retry previously failed ones."""
+
+    check_tools()
+    
+    log(f"Starting to process links")
+    print(f"Links: {len(links)}")
+    print(f"Redownloads: {retry_failed_only}")
+    print("---------------")
+    print(f"Currently completed: {len(state['completed'])}")
+    print(f"Currently failed: {len(state['failed'])}")
+    print()
+
+    old_completed = len(state["completed"])
+    old_failed = len(state["failed"])
+    start_time = time.time()
+    
+    base_opts = {
+        "trim_file_name": 500,
+        "quiet": True,
+        "noprogress": True,
+        "retries": ytdlp_retries,
+        "fragment_retries": ytdlp_fragment_retries,
+    }
+    if ytdlp_ratelimit:
+        base_opts["ratelimit"] = ytdlp_ratelimit
+    if cookie_file:
+        base_opts["cookiefile"] = cookie_file
+
+    known = known_ids(state)
+    completed_ids = {video_id(l) for l in state["completed"]}
+    consecutive_fails = 0
+    recent_fails = []
+    attempted = 0
+
+    for n, link in enumerate(links, 1):
+        vid = video_id(link)
+
+        if retry_failed_only:
+            if link not in state["failed"]:
+                continue
+            if vid in completed_ids:
+                continue
+        else:
+            if vid in known:
+                continue
+
+        if attempted >= max_per_run:
+            log(f"Reached the cap of {max_per_run}, run again later.")
+            break
+
+        like_date = (like_dates or {}).get(link) or datetime.now().strftime("%Y%m%d")
+        opts = {
+            **base_opts,
+            "outtmpl": (
+                f'{out_dir}/"%(id)s": ["%(uploader)s", "%(upload_date)s", '
+                f'"{like_date}", "%(title).60s"].%(ext)s'
+            ),
+        }
+
+        attempted += 1
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(link, download=True)
+                path = ydl.prepare_filename(info)
+
+            entry = {"time": now(), "liked": like_date}
+            if looks_like_slideshow(path):
+                folder_name = Path(path).stem
+                success, gallery_err = download_photo_post(info.get("uploader"), vid, folder_name, cookie_file)
+                if success:
+                    Path(path).unlink(missing_ok=True)
+                    entry["type"] = "photo"
+                else:
+                    log("Slideshow detected but the photo download failed (audio-only file deleted)", 2)
+                    Path(path).unlink(missing_ok=True)
+                    raise RuntimeError(f"gallery-dl error: {gallery_err}")
+            else:
+                entry["type"] = "video"
+
+            state["completed"][link] = entry
+            state["failed"].pop(link, None)
+            completed_ids.add(vid)
+
+            known.add(vid)
+
+            consecutive_fails = 0
+            recent_fails.clear()
+
+            log(f"[{n}/{len(links)}] OK     {link}")
+        except (yt_dlp.utils.DownloadError, subprocess.SubprocessError, OSError, RuntimeError) as e:
+            recovered = False
+            gallery_err = None
+
+            if "No video formats found" in str(e) and vid.isdigit():
+                upload_date = datetime.fromtimestamp(int(vid) >> 32, tz=timezone.utc).strftime("%Y%m%d")
+                folder_name = f'"{vid}": ["NA", "{upload_date}", "{like_date}", "NA"]'
+                success, gallery_err = download_photo_post(None, vid, folder_name, cookie_file, url=link)
+                recovered = success
+
+            if recovered:
+                state["completed"][link] = {"time": now(), "liked": like_date, "type": "photo"}
+                state["failed"].pop(link, None)
+                completed_ids.add(vid)
+
+                consecutive_fails = 0
+                recent_fails.clear() 
+
+                known.add(vid)
+                log("Succesfull recover")
+                log(f"[{n}/{len(links)}] OK     {link} (photo post)")
+            else:
+                consecutive_fails += 1
+                recent_fails.append(link)
+
+                err_to_save = gallery_err if gallery_err else str(e)
+                state["failed"][link] = {"time": now(), "error": err_to_save[:ERR_LEN_CAP]}
+                log(f"[{n}/{len(links)}] FAILED {link}")
+
+        save_state(state)
+
+        if consecutive_fails >= max_consecutive_fails and not retry_failed_only:
+            for l in recent_fails:
+                state["failed"].pop(l, None)
+            save_state(state)
+            log(f"{max_consecutive_fails} failures in a row, probably blocked. \
+                \nRemoved them from 'failed' so they get retried next run. Stopping.", 1)
+            break
+
+        if attempted != len(links):
+            wait = random.uniform(base_wait - delta_wait, base_wait + delta_wait)
+            log(f"Waiting: {wait}")
+            time.sleep(wait)
+
+    log(f"Finished processing links")
+    print(f"New completed: {len(state['completed']) - old_completed}")
+    print(f"New failed: {len(state['failed']) - old_failed}")
+    print(f"Time taken: {(time.time() - start_time)} seconds")
+    print()
+
+def backup_state():
+    stamp = datetime.now().strftime("%Y-%m-%d")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / stamp
+        folder.mkdir()
+        for f in (STATE_FILE, SETTINGS):
+            if f.exists():
+                shutil.copy2(f, folder / f.name)
+        subprocess.run(
+            ["7z", "a", str(BACKUP_ARCHIVE.resolve()), stamp],
+            cwd=tmp, check=True, capture_output=True,
+        )
+    log(f"State backed up: {stamp}")

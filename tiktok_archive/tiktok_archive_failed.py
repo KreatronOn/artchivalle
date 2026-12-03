@@ -1,0 +1,103 @@
+import argparse
+import json
+import time
+
+from tiktok_archive_common import (
+    STATE_FILE, RESOLVED_ERR, COOKIE_ERR, COOKIE_FILE,
+    load_state, clear_error, process_links, log, show_errors, backup_state
+)
+
+parser = argparse.ArgumentParser(description="Retry resolved TikTok downloads.")
+parser.add_argument("--try", action="store_true", dest="run_try", help="Execute the download process")
+args = parser.parse_args()
+
+################################################################
+
+if not STATE_FILE.exists():
+    log(f"State file {STATE_FILE} not found.", 1)
+    exit(1)
+with open(STATE_FILE, "r", encoding="UTF-8") as f:
+    done:dict = json.load(f)
+
+failed:dict = done["failed"]
+log(f"Total failed items found in state: {len(failed)}")
+
+################################################################ normal
+
+rfailed:list = []
+for key, value in failed.items():
+    cleared_error:str = clear_error(value["error"])
+    if cleared_error in RESOLVED_ERR:
+        dat:list = []
+        dat.append(cleared_error)
+        dat.append(key)
+        rfailed.append(dat)
+
+m_resolved_links:list = []
+log("Retrying download of:")
+for i in range(len(rfailed)):
+    m_resolved_links.append(rfailed[i][1])
+
+    print("\t---===============+================---")
+    print("\t"+rfailed[i][1])
+    print("\tLast error:")
+    print("\t\t"+rfailed[i][0])
+
+if args.run_try:
+    if not m_resolved_links:
+        log("No resolved links to process.", 2)
+    else:
+        start_time = time.time()
+
+        EXPORT_FILE = "user_data_tiktok.json"
+        with open(EXPORT_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        
+        likes = data["Likes and Favorites"]["Like List"]["ItemFavoriteList"]
+        like_dates = {i["link"]: i["date"][:10].replace("-", "") for i in likes}
+
+        state = load_state()
+        process_links(m_resolved_links, state, like_dates=like_dates, retry_failed_only=True)
+
+################################################################ cookie
+
+cook_rfailed:list = []
+for key, value in failed.items():
+    cleared_error:str = clear_error(value["error"])
+    if cleared_error in COOKIE_ERR:
+        dat:list = []
+        dat.append(cleared_error)
+        dat.append(key)
+        cook_rfailed.append(dat)
+
+cook_m_resolved_links:list = []
+log("Retrying download, with cookie, of:")
+for i in range(len(cook_rfailed)):
+    cook_m_resolved_links.append(cook_rfailed[i][1])
+
+    print("\t---===============+================---")
+    print("\t"+cook_rfailed[i][1])
+    print("\tLast error:")
+    print("\t\t"+cook_rfailed[i][0])
+
+if args.run_try:
+    if not cook_m_resolved_links:
+        log("No resolved links to process.", 2)
+    else:
+        start_time = time.time()
+
+        EXPORT_FILE = "user_data_tiktok.json"
+        with open(EXPORT_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        
+        likes = data["Likes and Favorites"]["Like List"]["ItemFavoriteList"]
+        like_dates = {i["link"]: i["date"][:10].replace("-", "") for i in likes}
+
+        state = load_state()
+        process_links(cook_m_resolved_links, state, like_dates=like_dates, retry_failed_only=True, cookie_file=COOKIE_FILE)
+else:
+    log("[Dry Run] Found matching links above. Run your script with '--try' to execute downloads.", 2)
+
+show_errors()
+
+backup_state()

@@ -1,0 +1,12 @@
+{
+  "playlists_location": "playlists",
+  "songs_pool_location": "pool",
+  "debug_mode": false,
+  "format": [1, "opus", "mp3", "flac", "m4a", "ogg", "wav"],
+  "search_youtube": false,
+  "bitrate": [1, "disable", "auto", "128k"],
+  "playlists": {
+    "name": "link",
+    "|(vehicle {ridin') 'straight} of a [] '": "https://open.spotify.com/playlist/6WX6DcQs5CPZuoeZIpQ6NU?si=d9b0152851044366"
+  }
+}
