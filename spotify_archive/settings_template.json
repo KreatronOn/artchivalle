@@ -1,6 +1,7 @@
 {
   "playlists_location": "playlists",
   "songs_pool_location": "pool",
+  "max_consecutive_fails": 15,
   "debug_mode": false,
   "format": [1, "opus", "mp3", "flac", "m4a", "ogg", "wav"],
   "search_youtube": false,

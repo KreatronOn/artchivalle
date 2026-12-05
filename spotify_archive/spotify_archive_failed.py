@@ -13,8 +13,8 @@ playlists = state["playlists"]
 
 retrys:list = []
 
-if not COOKIE_FILE.exists():
-    log(f"Cookies file '{COOKIE_FILE}' not found! Cannot retry cookie-restricted tracks.", 3)
+# if not COOKIE_FILE.exists():
+#     log(f"Cookies file '{COOKIE_FILE}' not found! Cannot retry cookie-restricted tracks.", 3)
 
 for key, value in ids.items():
     if value["status"] == "no_audio":
@@ -60,11 +60,13 @@ for track_id in retrys:
             ids[track_id].pop("metadata", None)
         else:
             ids[track_id]["status"] += "_nmeta"
-
-        save_list(ids, playlists)
     else:
         output = (result.stdout + result.stderr).strip()
+        ids[track_id]["error_msg"] = f"exit code {result.returncode}: {output[-500:]}"
         log(f"Retry failed: {output[-300:]}", 2)
+    
+    log(f"Finished retry round: {success_count} / {len(retrys)}.")
+    save_list(ids, playlists)
 
 log(f"Finished retry round: {success_count} / {len(retrys)}.")
 

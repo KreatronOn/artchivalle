@@ -7,6 +7,7 @@ import time
 import shutil
 import sys
 import tempfile
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,13 +28,16 @@ EXPORT_FILE = BASE_DIR / "user_data_tiktok.json"
 
 
 if not SETTINGS.exists():
-    log(f"Settings file not found at {SETTINGS}", 3)
+    log("Created settings.json, edit it and run again.", 3)
     shutil.copy(SETTINGS_TEMPLATE, SETTINGS)
+    sys.exit(1)
 with open(SETTINGS, "r", encoding="UTF-8") as f:
     settings = json.load(f)
 
 out_dir_setting = settings["output_path"]
 out_dir = str(BASE_DIR / out_dir_setting) if not Path(out_dir_setting).is_absolute() else out_dir_setting
+fav_dir_setting = settings.get("favourites_path", "tiktoks_favorites")
+fav_dir = str(BASE_DIR / fav_dir_setting) if not Path(fav_dir_setting).is_absolute() else fav_dir_setting
 username = settings["username"]
 base_wait = settings["base_wait"]
 delta_wait = settings["delta_wait"]
@@ -71,8 +75,7 @@ KNOWN_ERR = [
     "Unable to download webpage: Failed to perform, curl: (28) Connection timed out after",
     "Unable to download webpage: Failed to perform, curl: (35) TLS connect error: error:10000438:SSL",
     "Failed to resolve 'sf16-music.tiktokcdn-eu.com' ([Errno -2] Name or service not known)",
-    #fix in code (delete later?)
-    "No video formdats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q=",
+    "No video formats found!",
     #unsorted
 ]
 RESOLVED_ERR = [
@@ -85,7 +88,7 @@ RESOLVED_ERR = [
     "[K] Unable to download webpage: Failed to perform, curl: (28) Connection timed out after",
     "[K] Unable to download webpage: Failed to perform, curl: (35) TLS connect error: error:10000438:SSL",
     "[K] Failed to resolve 'sf16-music.tiktokcdn-eu.com' ([Errno -2] Name or service not known)",
-    "[K] No video formats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q=",
+    "[K] No video formats found!",
 ]
 COOKIE_ERR = [
     "[K] This post may not be comfortable for some audiences. Log in for access. Use --cookies-from-browser or --cookies for the authentication.",
@@ -105,9 +108,12 @@ def load_state() -> dict:
     if STATE_FILE.exists():
         log(f"Loading state file from {STATE_FILE}...")
         with open(STATE_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+            state = json.load(f)
+            state.setdefault("completed_fav", {})
+            state.setdefault("failed_fav", {})
+            return state
     log(f"State file {STATE_FILE} not found. Initializing empty state.", 3)
-    return {"completed": {}, "failed": {}}
+    return {"completed": {}, "failed": {}, "completed_fav": {}, "failed_fav": {}}
 
 def save_state(state: dict, logg:bool = False):
     tmp = STATE_FILE.with_suffix(".tmp")
@@ -125,8 +131,9 @@ def video_id(link: str) -> str:
     m = re.search(r"(\d{15,})", link)
     return m.group(1) if m else link
 
-def known_ids(state: dict) -> set:
-    return {video_id(l) for l in state["completed"]} | {video_id(l) for l in state["failed"]}
+def known_ids(state: dict, favourites: bool = False) -> set:
+    keys = ("completed_fav", "failed_fav") if favourites else ("completed", "failed")
+    return {video_id(l) for k in keys for l in state.get(k, {})}
 
 def looks_like_slideshow(path) -> bool:
     """True only if the download is audio-only (no real video stream)."""
@@ -156,17 +163,18 @@ def _natural_key(p: Path):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", p.name)]
 
 def download_photo_post(uploader: str, vid: str, folder_name: str, cookie_file=None,
-                        url: str | None = None) -> tuple[bool, str | None]:
+                        url: str | None = None, base_dir: str | None = None) -> tuple[bool, str | None]:
     """Download a photo post into <folder_name>/ as 0.<audio ext>, 1.jpg, 2.jpg, ..."""
     if url is None:                                                       # NEW
         if not uploader:
-            return False
+            return False, "no url"
         url = f"https://www.tiktok.com/@{uploader}/photo/{vid}"
 
     log(f"Starting photo post download for ID {vid}")
     
-    target = Path(out_dir) / folder_name
-    tmp = Path(out_dir) / (folder_name + ".part")   # download here first, rename after
+    base = Path(base_dir or out_dir)
+    target = base / folder_name
+    tmp = base / (folder_name + ".part")
     shutil.rmtree(tmp, ignore_errors=True)       # leftovers from a crashed run
     tmp.mkdir(parents=True, exist_ok=True)
 
@@ -203,26 +211,19 @@ def check_tools():
         log(f"Missing tools: {', '.join(missing)}. Install them before running.")
         raise SystemExit(f"Missing tools: {', '.join(missing)}. Install them before running.")
 
-def show_errors():
-    failed:dict = load_state()["failed"]
-
-    ufailed:dict = {}
-    for key, value in failed.items():
-        cleared_error:str = clear_error(value["error"])
-        if not any(cleared_error in sublist for sublist in ufailed) :
-            ufailed[cleared_error] = [key, 1]
-        else:
-            ufailed[cleared_error][1] += 1
-
+def show_errors(favourites: bool = False):
+    state_data = load_state()
+    failed = state_data["failed_fav"] if favourites else state_data["failed"]
+    counts = Counter(clear_error(v["error"]) for v in failed.values())
     log("Errors:")
-    for key, value in ufailed.items():
+    for err, n in counts.most_common():
         print("\t---------------------------------")
-        print("\t"+key)
-        print("\t"+str(value[1]))
-
+        print("\t" + err)
+        print("\t" + str(n))
 
 def process_links(links: list, state: dict, cookie_file: str | None = None,
-                  like_dates: dict | None = None, retry_failed_only: bool = False):
+                  like_dates: dict | None = None, retry_failed_only: bool = False,
+                  favourites:bool | None = False):
     """Unified function to download links or retry previously failed ones."""
 
     check_tools()
@@ -237,6 +238,8 @@ def process_links(links: list, state: dict, cookie_file: str | None = None,
 
     old_completed = len(state["completed"])
     old_failed = len(state["failed"])
+    old_completed_fav = len(state["completed_fav"])
+    old_failed_fav = len(state["failed_fav"])
     start_time = time.time()
     
     base_opts = {
@@ -245,14 +248,21 @@ def process_links(links: list, state: dict, cookie_file: str | None = None,
         "noprogress": True,
         "retries": ytdlp_retries,
         "fragment_retries": ytdlp_fragment_retries,
+        "windowsfilenames": False,  # Prevent forcing Windows-style character replacements
     }
     if ytdlp_ratelimit:
         base_opts["ratelimit"] = ytdlp_ratelimit
     if cookie_file:
         base_opts["cookiefile"] = cookie_file
 
-    known = known_ids(state)
-    completed_ids = {video_id(l) for l in state["completed"]}
+    target_dir = fav_dir if favourites else out_dir      # near the top
+    known = known_ids(state, favourites)  
+    completed_ids = (
+        {video_id(l) for l in state.get("completed_fav", {})}
+        if favourites
+        else {video_id(l) for l in state.get("completed", {})}
+    )
+
     consecutive_fails = 0
     recent_fails = []
     attempted = 0
@@ -261,8 +271,9 @@ def process_links(links: list, state: dict, cookie_file: str | None = None,
         vid = video_id(link)
 
         if retry_failed_only:
-            if link not in state["failed"]:
-                continue
+            failed_dict = state["failed_fav"] if favourites else state["failed"]
+            if link not in failed_dict:
+                continue 
             if vid in completed_ids:
                 continue
         else:
@@ -276,10 +287,7 @@ def process_links(links: list, state: dict, cookie_file: str | None = None,
         like_date = (like_dates or {}).get(link) or datetime.now().strftime("%Y%m%d")
         opts = {
             **base_opts,
-            "outtmpl": (
-                f'{out_dir}/"%(id)s": ["%(uploader)s", "%(upload_date)s", '
-                f'"{like_date}", "%(title).60s"].%(ext)s'
-            ),
+            "outtmpl": f'{target_dir}/%(id)s.%(ext)s',
         }
 
         attempted += 1
@@ -288,10 +296,16 @@ def process_links(links: list, state: dict, cookie_file: str | None = None,
                 info = ydl.extract_info(link, download=True)
                 path = ydl.prepare_filename(info)
 
-            entry = {"time": now(), "liked": like_date}
+            entry = {
+                "time": now(),
+                "like_date": like_date,
+                "uploader": info.get("uploader", "NA"),
+                "upload_date": info.get("upload_date", "NA"),
+                "title": info.get("title", "NA"),
+            }
             if looks_like_slideshow(path):
                 folder_name = Path(path).stem
-                success, gallery_err = download_photo_post(info.get("uploader"), vid, folder_name, cookie_file)
+                success, gallery_err = download_photo_post(info.get("uploader"), vid, folder_name, cookie_file, base_dir=target_dir)
                 if success:
                     Path(path).unlink(missing_ok=True)
                     entry["type"] = "photo"
@@ -302,9 +316,13 @@ def process_links(links: list, state: dict, cookie_file: str | None = None,
             else:
                 entry["type"] = "video"
 
-            state["completed"][link] = entry
-            state["failed"].pop(link, None)
-            completed_ids.add(vid)
+            if favourites:
+                state["completed_fav"][link] = entry
+                state["failed_fav"].pop(link, None)
+            else:
+                state["completed"][link] = entry
+                state["failed"].pop(link, None)
+                completed_ids.add(vid)
 
             known.add(vid)
 
@@ -317,15 +335,27 @@ def process_links(links: list, state: dict, cookie_file: str | None = None,
             gallery_err = None
 
             if "No video formats found" in str(e) and vid.isdigit():
-                upload_date = datetime.fromtimestamp(int(vid) >> 32, tz=timezone.utc).strftime("%Y%m%d")
-                folder_name = f'"{vid}": ["NA", "{upload_date}", "{like_date}", "NA"]'
-                success, gallery_err = download_photo_post(None, vid, folder_name, cookie_file, url=link)
+                folder_name = vid
+                success, gallery_err = download_photo_post(None, vid, folder_name, cookie_file, url=link, base_dir=target_dir)
                 recovered = success
 
             if recovered:
-                state["completed"][link] = {"time": now(), "liked": like_date, "type": "photo"}
-                state["failed"].pop(link, None)
-                completed_ids.add(vid)
+                upload_date = datetime.fromtimestamp(int(vid) >> 32, tz=timezone.utc).strftime("%Y%m%d")
+                recovery_entry = {
+                    "time": now(),
+                    "like_date": like_date,
+                    "uploader": "NA",
+                    "upload_date": upload_date,
+                    "title": "NA",
+                    "type": "photo"
+                }
+                if favourites:
+                    state["completed_fav"][link] = recovery_entry
+                    state["failed_fav"].pop(link, None)
+                else:
+                    state["completed"][link] = recovery_entry
+                    state["failed"].pop(link, None)
+                    completed_ids.add(vid)
 
                 consecutive_fails = 0
                 recent_fails.clear() 
@@ -338,14 +368,20 @@ def process_links(links: list, state: dict, cookie_file: str | None = None,
                 recent_fails.append(link)
 
                 err_to_save = gallery_err if gallery_err else str(e)
-                state["failed"][link] = {"time": now(), "error": err_to_save[:ERR_LEN_CAP]}
+                if favourites:
+                    state["failed_fav"][link] = {"time": now(), "error": err_to_save[:ERR_LEN_CAP]}
+                else:
+                    state["failed"][link] = {"time": now(), "error": err_to_save[:ERR_LEN_CAP]}
                 log(f"[{n}/{len(links)}] FAILED {link}")
 
         save_state(state)
 
         if consecutive_fails >= max_consecutive_fails and not retry_failed_only:
             for l in recent_fails:
-                state["failed"].pop(l, None)
+                if favourites:
+                    state["failed_fav"].pop(l, None)
+                else:
+                    state["failed"].pop(l, None)
             save_state(state)
             log(f"{max_consecutive_fails} failures in a row, probably blocked. \
                 \nRemoved them from 'failed' so they get retried next run. Stopping.", 1)
@@ -357,8 +393,12 @@ def process_links(links: list, state: dict, cookie_file: str | None = None,
             time.sleep(wait)
 
     log(f"Finished processing links")
-    print(f"New completed: {len(state['completed']) - old_completed}")
-    print(f"New failed: {len(state['failed']) - old_failed}")
+    if favourites:
+        print(f"New completed: {len(state['completed_fav']) - old_completed_fav}")
+        print(f"New failed: {len(state['failed_fav']) - old_failed_fav}")
+    else:
+        print(f"New completed: {len(state['completed']) - old_completed}")
+        print(f"New failed: {len(state['failed']) - old_failed}")
     print(f"Time taken: {(time.time() - start_time)} seconds")
     print()
 

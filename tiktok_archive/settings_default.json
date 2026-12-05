@@ -1,5 +1,6 @@
 {
   "output_path": "tiktoks",
+  "favourites_path": "favourites",
   "username": "yes",
   "base_wait": 10,
   "delta_wait": 5,

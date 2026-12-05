@@ -9,6 +9,8 @@ from tiktok_archive_common import (
 
 parser = argparse.ArgumentParser(description="Retry resolved TikTok downloads.")
 parser.add_argument("--try", action="store_true", dest="run_try", help="Execute the download process")
+parser.add_argument("--try-cookies", action="store_true", dest="run_cookies",
+                    help="Also retry login-related errors using the cookie file")
 args = parser.parse_args()
 
 ################################################################
@@ -62,6 +64,10 @@ if args.run_try:
 
 ################################################################ cookie
 
+if args.run_cookies and not COOKIE_FILE.exists():
+    log("no cookie file", 1)
+    exit(1)
+
 cook_rfailed:list = []
 for key, value in failed.items():
     cleared_error:str = clear_error(value["error"])
@@ -81,7 +87,7 @@ for i in range(len(cook_rfailed)):
     print("\tLast error:")
     print("\t\t"+cook_rfailed[i][0])
 
-if args.run_try:
+if args.run_cookies:
     if not cook_m_resolved_links:
         log("No resolved links to process.", 2)
     else:
@@ -98,7 +104,7 @@ if args.run_try:
         else:
             process_links(cook_m_resolved_links, state, retry_failed_only=True, cookie_file=COOKIE_FILE)
 
-else:
+if not (args.run_try or args.run_cookies):
     log("[Dry Run] Found matching links above. Run your script with '--try' to execute downloads.", 2)
 
 show_errors()

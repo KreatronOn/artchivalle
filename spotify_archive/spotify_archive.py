@@ -2,7 +2,7 @@ import sys
 import shutil
 
 from spotify_archive_common import (
-    REMOVED, playlists_td, pool,
+    REMOVED, playlists_td, pool, max_failed,
     find_in_pool, find_in_removed, save_list, write_missing, rebuild_playlists, log, load_state, show_errors,
     get_playlist_songs, download_track, backup_state
 )
@@ -70,9 +70,14 @@ for track_id, info in lists_old["songs"].items():
 
 log("Starting song download")
 stats = {"downloaded": 0, "failed": 0, "restored": 0}
+failed = 0
 for key in ids:
     if ids[key]["status"] == "deleted":
         continue
+
+    if failed >= max_failed:
+        log("exceeded max fails in a row, shuting down", 1)
+        break
 
     name = f"{ids[key]['artist']} - {ids[key]['title']}"
     attempted = False
@@ -97,6 +102,7 @@ for key in ids:
             else:
                 log(f"done: {name}")
                 stats["downloaded"] += 1
+        failed = 0
     except Exception as e:
         log(f"unexpected error on {name}: {e}", 1)
         path = None
@@ -104,6 +110,8 @@ for key in ids:
         ids[key]["error_msg"] = f"unexpected error: {e}"
         ids[key]["metadata"] = meta[key]
         stats["failed"] += 1
+
+        failed += 1
 
     if path is not None:
         ids[key]["path"] = path.as_posix()

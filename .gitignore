@@ -9,6 +9,7 @@ tiktok_archive/user_data_tiktok.json
 tiktok_archive/settings.json
 tiktok_archive/tiktoks/
 tiktok_archive/__pycache__/
+tiktok_archive/ignore/
 
 spotify_archive/cache/
 spotify_archive/playlists/
@@ -18,3 +19,4 @@ spotify_archive/backups.7z
 spotify_archive/missing.txt
 spotify_archive/settings.json
 spotify_archive/songs.json
+spotify_archive/ignore/

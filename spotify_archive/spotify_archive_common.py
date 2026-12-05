@@ -2,7 +2,7 @@ import json
 import os
 import re
 import mutagen
-import shutil, subprocess, tempfile
+import shutil, tempfile
 from datetime import datetime
 import subprocess
 import sys
@@ -35,8 +35,9 @@ MANUAL = BASE_DIR / "manual"
 SETTINGS_TEMPLATE = BASE_DIR / "settings_template.json"
 
 if not SETTINGS.exists():
-    log("Settings file not found", 3)
+    log("settings.json was missing, created it from the template. Edit it and run again.", 1)
     shutil.copy(SETTINGS_TEMPLATE, SETTINGS)
+    sys.exit(1)
 with open(SETTINGS, "r", encoding="UTF-8") as f:
     settings = json.load(f)
 
@@ -49,6 +50,7 @@ audio_format = settings["format"][settings["format"][0]]
 search_youtube = settings.get("search_youtube", False)
 bitrate = settings["bitrate"][settings["bitrate"][0]]
 
+max_failed = settings["max_consecutive_fails"]
 
 REMOVED = pool / "_removed"
 COOKIE_FILE = parent_dir / "cookies.txt"
