@@ -1,49 +1,37 @@
 import yt_dlp
 
 from tiktok_archive_common import (
-    ERR_LEN_CAP, username, know_likes_stop, max_liked_videos, LIKED_URL,
-    load_state, known_ids, video_id, process_links, log, show_errors, backup_state
+    ERR_LEN_CAP, COOKIE_CAREFULL_PATH,
+    load_state, known_ids, process_links, log, show_errors, backup_state, get_new_liked_tiktoks
 )
 
 log("Starting download from cookie")
 
+if not COOKIE_CAREFULL_PATH.exists():
+    log(f"Cookie file {COOKIE_CAREFULL_PATH} not found. Refresh the cookies first.", 1)
+    raise SystemExit(1)
+if "sessionid" not in COOKIE_CAREFULL_PATH.read_text(encoding="utf-8", errors="ignore"):
+    log("No 'sessionid' in the cookie file, the login may have expired.", 2) 
+
 state = load_state()
 known = known_ids(state)
 
-list_opts = {
-    "quiet": True,
-    "extract_flat": True,
-    "lazy_playlist": True,
-}
+log("Scanning liked videos via browser automation...")
 
-links = []
-known_streak = 0
-scanned = 0
 try:
-    with yt_dlp.YoutubeDL(list_opts) as ydl:
-        info = ydl.extract_info(LIKED_URL, download=False)
-        for e in info.get("entries") or []:
-            if not e or not e.get("url"):
-                continue
-            scanned += 1
-            if video_id(e["url"]) in known:
-                known_streak += 1
-                if known_streak >= know_likes_stop:
-                    break
-            else:
-                known_streak = 0
-                links.append(e["url"])
-            if scanned >= max_liked_videos:
-                log(f"Hit the scan limit of {max_liked_videos}, stopping the scan.")
-                break
-except yt_dlp.utils.DownloadError as ex:
+    links = get_new_liked_tiktoks(known_urls=known)
+except Exception as ex:
     log(f"Could not read the liked tab: {str(ex)[:ERR_LEN_CAP]}", 1)
     raise SystemExit(1)
 
-if scanned == 0:
-    log("The liked tab returned no videos (extractor broken or cookies expired?).", 1)
+if not links:
+    log("No new liked videos found.", 3)
     raise SystemExit(1)
-log(f"Scanned {scanned} likes, {len(links)} new.")
+
+for i in links:
+    print("\t"+i)
+
+log(f"Found {len(links)} new liked videos to process.")
 
 process_links(links, state)
 

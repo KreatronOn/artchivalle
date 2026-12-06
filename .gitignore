@@ -2,6 +2,8 @@ cookies.txt
 run_archive.sh
 __pycache__/
 backup-logs/
+cookies_careless.txt
+cookies_carefull.txt
 
 tiktok_archive/done.json
 tiktok_archive/backups.7z

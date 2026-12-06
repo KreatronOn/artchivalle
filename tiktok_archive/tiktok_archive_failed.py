@@ -3,7 +3,7 @@ import json
 import time
 
 from tiktok_archive_common import (
-    STATE_FILE, RESOLVED_ERR, COOKIE_ERR, COOKIE_FILE, EXPORT_FILE,
+    STATE_FILE, RESOLVED_ERR, COOKIE_ERR, COOKIE_CARELESS_PATH, EXPORT_FILE,
     load_state, clear_error, process_links, log, show_errors, backup_state, load_tiktok_export
 )
 
@@ -64,7 +64,7 @@ if args.run_try:
 
 ################################################################ cookie
 
-if args.run_cookies and not COOKIE_FILE.exists():
+if args.run_cookies and not COOKIE_CARELESS_PATH.exists():
     log("no cookie file", 1)
     exit(1)
 
@@ -100,9 +100,9 @@ if args.run_cookies:
             likes = data["Likes and Favorites"]["Like List"]["ItemFavoriteList"]
             like_dates = {i["link"]: i["date"][:10].replace("-", "") for i in likes}
 
-            process_links(cook_m_resolved_links, state, like_dates=like_dates, retry_failed_only=True, cookie_file=COOKIE_FILE)
+            process_links(cook_m_resolved_links, state, like_dates=like_dates, retry_failed_only=True, cookie_file=COOKIE_CARELESS_PATH)
         else:
-            process_links(cook_m_resolved_links, state, retry_failed_only=True, cookie_file=COOKIE_FILE)
+            process_links(cook_m_resolved_links, state, retry_failed_only=True, cookie_file=COOKIE_CARELESS_PATH)
 
 if not (args.run_try or args.run_cookies):
     log("[Dry Run] Found matching links above. Run your script with '--try' to execute downloads.", 2)

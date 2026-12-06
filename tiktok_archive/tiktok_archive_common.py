@@ -7,6 +7,7 @@ import time
 import shutil
 import sys
 import tempfile
+from playwright.sync_api import sync_playwright
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,13 +17,14 @@ import yt_dlp
 # Get the parent directory (one level up) and add it to sys.path
 parent_dir = Path(__file__).resolve().parent.parent
 sys.path.append(str(parent_dir))
-from archive_common import log
+from archive_common import log, COOKIE_CARELESS_PATH, COOKIE_CAREFULL_PATH
+
+DEBUG = False
 
 REQUIRED_TOOLS = ["ffmpeg", "ffprobe", "gallery-dl"]
 
 BASE_DIR = Path(__file__).resolve().parent
 SETTINGS = BASE_DIR / "settings.json"
-COOKIE_FILE = parent_dir / "cookies.txt"
 SETTINGS_TEMPLATE = BASE_DIR / "settings_default.json"
 EXPORT_FILE = BASE_DIR / "user_data_tiktok.json"
 
@@ -422,3 +424,135 @@ def load_tiktok_export():
         return None
     with open(EXPORT_FILE, "r", encoding="utf-8") as f:
         return json.load(f)
+
+def parse_netscape_cookies(file_path):
+    cookies = []
+    if not os.path.exists(file_path):
+        return cookies
+    with open(file_path, "r") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) >= 7:
+                domain, flag, path, secure, expiry, name, value = parts[:7]
+                cookie = {
+                    "name": name,
+                    "value": value,
+                    "domain": domain,
+                    "path": path,
+                    "secure": secure.lower() == "true",
+                }
+                if expiry.isdigit() and int(expiry) > 0:
+                    cookie["expires"] = int(expiry)
+                cookies.append(cookie)
+    return cookies
+
+def video_id(link: str) -> str:
+    # 1. Try to find the ID specifically following /video/
+    m = re.search(r"/video/(\d{15,})", link)
+    if m:
+        return m.group(1)
+    
+    # 2. Fallback: Find all 15+ digit numbers and take the LAST one (avoiding numeric username prefixes)
+    matches = re.findall(r"(\d{15,})", link)
+    return matches[-1] if matches else link
+
+def get_new_liked_tiktoks(known_urls=None, cookies_file=COOKIE_CAREFULL_PATH, username=username, stop_threshold=know_likes_stop):
+    """
+    Scrapes TikTok liked videos and slideshow/photo posts incrementally, 
+    converts them to the tiktokv.com share structure, and stops when 
+    a threshold of known video IDs is reached.
+    """
+    known_set = {video_id(u) for u in known_urls} if known_urls else set()
+    new_urls = []
+
+    with sync_playwright() as p:
+        browser = p.firefox.launch(
+            headless=(not DEBUG),
+            args=["--width=1920", "--height=1080"]
+        )
+        context = browser.new_context()
+        
+        if os.path.exists(cookies_file):
+            parsed_cookies = parse_netscape_cookies(cookies_file)
+            context.add_cookies(parsed_cookies)
+            log(f"Loaded cookies from {cookies_file}")
+
+        page = context.new_page()
+        log(f"Navigating to TikTok profile for @{username}")
+
+        # page.goto(f"https://www.tiktok.com/@{username}", wait_until="networkidle")
+        page.goto(f"https://www.tiktok.com/@{username}", wait_until="domcontentloaded", timeout=60000)
+
+        if "login" in page.url or "foryou" in page.url:
+            log("Please log in manually in the browser window now")
+            input("Press Enter once you are logged in and looking at your profile page...")
+
+        log("Clicking the Liked tab")
+        try:
+            # Give the page a moment to settle and dismiss any blocking modals/popups
+            time.sleep(2)
+            page.keyboard.press("Escape")
+            time.sleep(0.5)
+
+            liked_tab = page.locator("[data-e2e='liked-tab']")
+            liked_tab.wait_for(state="attached", timeout=15000)
+
+            # Trigger click via JS/force to bypass any lingering 'inert' overlay wrappers
+            liked_tab.evaluate("el => el.click()")
+
+            # Confirm the tab actually switched before scrolling
+            page.wait_for_selector("[data-e2e='liked-tab'][aria-selected='true']", timeout=10000)
+            time.sleep(2)
+        except Exception as e:
+            log(f"Failed to switch to Liked tab (possible captcha or blocking popup): {e}", 1)
+            browser.close()
+            raise RuntimeError("Could not open Liked tab")
+
+        log("Scrolling and checking for known videos/photos")
+        previous_height = page.evaluate("document.body.scrollHeight")
+
+        while True:
+            page.evaluate("window.scrollTo(0, document.body.scrollHeight);")
+            time.sleep(2.5)
+            
+            # Target both /video/ and /photo/ anchors in the DOM
+            current_urls = page.evaluate("""
+                () => {
+                    const anchors = Array.from(document.querySelectorAll('a[href*="/video/"], a[href*="/photo/"]'));
+                    return [...new Set(anchors.map(a => a.href.split('?')[0]))];
+                }
+            """)
+
+            known_in_batch = sum(1 for url in current_urls if video_id(url) in known_set)
+            
+            if known_in_batch >= stop_threshold:
+                log(f"Hit threshold of {stop_threshold} known items in a row, stopping scroll")
+                break
+
+            current_height = page.evaluate("document.body.scrollHeight")
+            if current_height == previous_height:
+                log("Reached the bottom of the feed")
+                break
+            previous_height = current_height
+
+        log("Extracting and formatting final links")
+        all_found_urls = page.evaluate("""
+            () => {
+                const anchors = Array.from(document.querySelectorAll('a[href*="/video/"], a[href*="/photo/"]'));
+                return [...new Set(anchors.map(a => a.href.split('?')[0]))];
+            }
+        """)
+
+        for url in all_found_urls:
+            vid = video_id(url)
+            if vid and vid.isdigit() and len(vid) >= 15:
+                formatted_link = f"https://www.tiktokv.com/share/video/{vid}/"
+                if vid not in known_set and formatted_link not in new_urls:
+                    new_urls.append(formatted_link)
+
+        browser.close()
+
+    return new_urls
