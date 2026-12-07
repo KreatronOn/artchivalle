@@ -3,8 +3,8 @@ import shutil
 from pathlib import Path
 
 from tiktok_archive_common import (
-    ERR_LEN_CAP, username, max_liked_videos, fav_dir, FAV_URL,
-    load_state, save_state, known_ids, video_id, process_links, log, show_errors, backup_state
+    ERR_LEN_CAP, max_liked_videos, fav_dir,
+    load_state, save_state, known_ids, video_id, process_links, log, show_errors, backup_state, get_new_saved_tiktoks
 )
 
 log("Starting download of favorites")
@@ -14,34 +14,14 @@ known = known_ids(state, True)
 
 ################################################################################ downloading new ones
 
-list_opts = {
-    "quiet": True,
-    "extract_flat": True,
-    "lazy_playlist": True,
-}
-
 current_fav_ids = set()
 links = []
 scanned = 0
 
 try:
-    with yt_dlp.YoutubeDL(list_opts) as ydl:
-        info = ydl.extract_info(FAV_URL, download=False)
-        for e in info.get("entries") or []:
-            if not e or not e.get("url"):
-                continue
-            scanned += 1
-            url = e["url"]
-            vid = video_id(url)
-            current_fav_ids.add(vid)
-            
-            if vid not in known:
-                links.append(url)
-                
-            if scanned >= max_liked_videos:
-                log(f"Hit the scan limit of {max_liked_videos}, stopping the scan.", 3)
-                break
-except yt_dlp.utils.DownloadError as ex:
+    links, current_fav_ids = get_new_saved_tiktoks(known_urls=known)
+    scanned = len(current_fav_ids)
+except Exception as ex:
     log(f"Could not read the favorites tab: {str(ex)[:ERR_LEN_CAP]}", 1)
     raise SystemExit(1)
 

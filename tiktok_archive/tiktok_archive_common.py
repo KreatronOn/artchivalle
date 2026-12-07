@@ -96,9 +96,6 @@ COOKIE_ERR = [
     "[K] This post may not be comfortable for some audiences. Log in for access. Use --cookies-from-browser or --cookies for the authentication.",
 ]
 
-FAV_URL = f"https://www.tiktok.com/@{username}/favorites"
-LIKED_URL = f"https://www.tiktok.com/@{username}/liked"
-
 
 def clear_error(msg:str) -> str:
     for known in KNOWN_ERR:
@@ -470,8 +467,7 @@ def get_new_liked_tiktoks(known_urls=None, cookies_file=COOKIE_CAREFULL_PATH, us
 
     with sync_playwright() as p:
         browser = p.firefox.launch(
-            headless=(not DEBUG),
-            args=["--width=1920", "--height=1080"]
+            headless=(not DEBUG)
         )
         context = browser.new_context()
         
@@ -556,3 +552,121 @@ def get_new_liked_tiktoks(known_urls=None, cookies_file=COOKIE_CAREFULL_PATH, us
         browser.close()
 
     return new_urls
+
+def get_new_saved_tiktoks(known_urls=None, cookies_file=COOKIE_CAREFULL_PATH, username=username):
+    """
+    Scrapes TikTok favorite videos and slideshow/photo posts incrementally via Playwright 
+    (mirroring the liked workflow), converts them to the tiktokv.com share structure, 
+    and returns both new links and all scanned current favorite IDs.
+    """
+    known_set = {video_id(u) for u in known_urls} if known_urls else set()
+    new_urls = []
+    current_fav_ids = set()
+    consecutive_same_height = 0
+
+    with sync_playwright() as p:
+        browser = p.firefox.launch(
+            headless=(not DEBUG)
+        )
+        context = browser.new_context(
+            viewport={"width": 1920, "height": 1080},
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/121.0"
+        )
+        
+        if os.path.exists(cookies_file):
+            parsed_cookies = parse_netscape_cookies(cookies_file)
+            context.add_cookies(parsed_cookies)
+            log(f"Loaded cookies from {cookies_file}")
+
+        page = context.new_page()
+        log(f"Navigating to TikTok profile for @{username}")
+
+        page.goto(f"https://www.tiktok.com/@{username}", wait_until="domcontentloaded", timeout=60000)
+
+        if "login" in page.url or "foryou" in page.url:
+            log("Please log in manually in the browser window now")
+            input("Press Enter once you are logged in and looking at your profile page...")
+
+        log("Clicking the Favorites tab")
+        try:
+            time.sleep(2)
+            page.keyboard.press("Escape")
+            time.sleep(0.5)
+
+            # Target the favorites tab (supporting common variations)
+            fav_tab = page.locator("[data-e2e='favorite-tab'], [data-e2e='favorites-tab']").first
+            fav_tab.wait_for(state="attached", timeout=15000)
+            fav_tab.evaluate("el => el.click()")
+
+            page.wait_for_selector("[data-e2e='favorite-tab'][aria-selected='true'], [data-e2e='favorites-tab'][aria-selected='true']", timeout=10000)
+            time.sleep(2)
+        except Exception as e:
+            log(f"Failed to switch to Favorites tab (possible captcha or blocking popup): {e}", 1)
+            browser.close()
+            raise RuntimeError("Could not open Favorites tab")
+
+        log("Scrolling and checking for known favorite videos/photos")
+        previous_height = page.evaluate("document.body.scrollHeight")
+
+        while True:
+            # Capture currently rendered anchors in this batch and add to tracking set
+            current_urls = page.evaluate("""
+                () => {
+                    const anchors = Array.from(document.querySelectorAll('a[href*="/video/"], a[href*="/photo/"]'));
+                    return anchors.map(a => a.href.split('?')[0]);
+                }
+            """)
+
+            for url in current_urls:
+                vid = video_id(url)
+                if vid and vid.isdigit() and len(vid) >= 15:
+                    current_fav_ids.add(vid)
+
+            # Smooth scroll down in chunks to properly trigger lazy-loading observers
+            page.evaluate("""
+                async () => {
+                    await new Promise((resolve) => {
+                        let totalHeight = 0;
+                        let distance = 500;
+                        let timer = setInterval(() => {
+                            window.scrollBy(0, distance);
+                            totalHeight += distance;
+                            if(totalHeight >= document.body.scrollHeight - window.innerHeight){
+                                clearInterval(timer);
+                                resolve();
+                            }
+                        }, 100);
+                    });
+                }
+            """)
+            time.sleep(4.0)
+
+            current_height = page.evaluate("document.body.scrollHeight")
+            if current_height == previous_height:
+                consecutive_same_height += 1
+                if consecutive_same_height >= 3:
+                    log("Reached the bottom of the favorites feed")
+                    break
+            else:
+                consecutive_same_height = 0
+                previous_height = current_height
+
+        log("Extracting and formatting final links")
+        all_found_urls = page.evaluate("""
+            () => {
+                const anchors = Array.from(document.querySelectorAll('a[href*="/video/"], a[href*="/photo/"]'));
+                return [...new Set(anchors.map(a => a.href.split('?')[0]))];
+            }
+        """)
+
+        for url in all_found_urls:
+            vid = video_id(url)
+            if vid and vid.isdigit() and len(vid) >= 15:
+                current_fav_ids.add(vid)
+                formatted_link = f"https://www.tiktokv.com/share/video/{vid}/"
+                if vid not in known_set and formatted_link not in new_urls:
+                    new_urls.append(formatted_link)
+
+        browser.close()
+
+    return new_urls, current_fav_ids
