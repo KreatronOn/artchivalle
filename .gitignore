@@ -1,9 +1,9 @@
 cookies.txt
-run_archive.sh
 __pycache__/
 backup-logs/
 cookies_careless.txt
 cookies_carefull.txt
+settings.json
 
 tiktok_archive/done.json
 tiktok_archive/backups.7z
@@ -22,3 +22,5 @@ spotify_archive/missing.txt
 spotify_archive/settings.json
 spotify_archive/songs.json
 spotify_archive/ignore/
+
+personal_archive/run_archive.sh

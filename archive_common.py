@@ -21,7 +21,7 @@ def log(text:str, tpe:int = 0, fin:str | None="\n"):
 
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if fin == "\n":
-        print(f"[{timestamp}][{typ}]: {text}", end=fin)
+        print(f"[{timestamp}][{typ}]: {text}", end=fin, flush=True)
     else:
         print(text, end=fin)
 
