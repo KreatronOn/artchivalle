@@ -1,0 +1,18 @@
+{
+  "entries": [
+    {
+    "script": "path_to_scrpt",
+    "start_time": "2026-12-08T00:00:00",
+    "group": "one",
+    "args": ["--try"],
+    "interval_time": {"second": 0, "minute": 0, "hour": 0, "day": 0, "week": 0, "month": 0, "year": 0},
+    "delta_time": {"second": 0, "minute": 0, "hour": 0, "day": 0, "week": 0, "month": 0, "year": 0}
+    },
+    {
+    "script": "path_to_scrpt",
+    "start_time": "2026-12-08T00:00:00",
+    "interval_time": {"second": 0, "minute": 0, "hour": 0, "day": 0, "week": 0, "month": 0, "year": 0},
+    "delta_time": {"second": 0, "minute": 0, "hour": 0, "day": 0, "week": 0, "month": 0, "year": 0}
+    }
+  ]
+}
