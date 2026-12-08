@@ -3,9 +3,10 @@ import os
 from pathlib import Path
 from datetime import datetime
 
-COOKIE_CARELESS_PATH = Path(__file__).resolve().parent / "cookies_careless.txt"
-COOKIE_CAREFULL_PATH = Path(__file__).resolve().parent / "cookies_carefull.txt"
+BASE_DIR = Path(__file__).resolve().parent
 FLATPAK_FIREFOX_DIR = Path.home() / ".var/app/org.mozilla.firefox/.mozilla/firefox"
+COOKIE_CARELESS_PATH = BASE_DIR / "cookies_careless.txt"
+COOKIE_CAREFULL_PATH = BASE_DIR / "cookies_carefull.txt"
 
 def log(text:str, tpe:int = 0, fin:str | None="\n"):
     typ = ""
@@ -83,13 +84,5 @@ def extract_flatpak_firefox_cookies(domains, profile_careful, profile_careless,
 
 ################################################
 
-TARGET_DOMAINS = [".youtube.com", ".tiktok.com", ".google.com"]
-
 if __name__ == "__main__":
-    extract_flatpak_firefox_cookies(
-        ["tiktok"],
-        "pdga9rw3.default-release",          # folder name of the personal profile
-        "ddwk185t.careless",                    # folder name of the second account's profile
-        COOKIE_CAREFULL_PATH,
-        COOKIE_CARELESS_PATH,
-    )
+    pass

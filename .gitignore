@@ -6,6 +6,7 @@ cookies_carefull.txt
 settings.json
 state.json
 logs/
+ignore/
 
 tiktok_archive/done.json
 tiktok_archive/backups.7z

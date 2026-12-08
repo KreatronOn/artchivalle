@@ -109,7 +109,9 @@ def approx_seconds(d: dict) -> float:
 
 class Entry:
     def __init__(self, raw: dict, state: dict):
-        self.script = Path(raw["script"]).resolve()
+        self.script = (BASE_DIR / raw["script"]).resolve()
+        if not self.script.is_file():
+            raise ValueError(f"script not found: {self.script}")
         self.raw = raw
         self.args = [str(a) for a in raw.get("args", [])]
         self.key = " ".join([str(self.script), *self.args])
@@ -119,13 +121,9 @@ class Entry:
         self.delta_s = approx_seconds(raw.get("delta_time", {}))
         self.group = raw.get("group")
 
-        if self.interval_s <= 0:
-            log(f"{self.script}: interval_time must be > 0", 3)
-            raise ValueError(f"{self.script}: interval_time must be > 0")
         if self.delta_s * 2 >= self.interval_s:
             log(f"{self.script.name}: delta is large compared to the interval", 2)
 
-        self.key = str(self.script.resolve())
         last = state.get(self.key)
         self.last_slot = datetime.fromisoformat(last) if last else None
         self.pending_slot = None
@@ -201,7 +199,6 @@ class Entry:
                 self.command(), cwd=self.script.parent,
                 stdout=out, stderr=subprocess.STDOUT,
                 env={**os.environ, "PYTHONUNBUFFERED": "1"},
-                start_new_session=True,
             )
         self.record()
         threading.Thread(target=self._watch, args=(self.proc, log_path), daemon=True).start()
@@ -228,8 +225,7 @@ def main():
     settings_mtime = SETTINGS.stat().st_mtime
     
     if not entries: 
-        log("no entries", 1)
-        return
+        log("no active entries, waiting for settings.json to change", 2)
 
     #taking care of closing
     stop = threading.Event()
@@ -242,8 +238,6 @@ def main():
     #run missed script
     now = datetime.now()
     for e in entries:
-        
-
         if e.missed(now):
             e.pending_slot = e.previous_slot(now)
             log(f"{e.script.name} missed its slot at "
@@ -280,8 +274,11 @@ def main():
         for e in list(pending):
             if not e.blocked_by(everyone):
                 pending.remove(e)
-                e.start()
-
+                try:
+                    e.start()
+                except Exception as ex:
+                    log(f"could not start {e.script.name}: {ex}", 1)
+        
         # 3. Sleep until the next slot, a finished script, or a stop signal
         nxt = min((e.fire_at for e in entries), default=None)
         wait = MAX_SLEEP if nxt is None else (nxt - datetime.now()).total_seconds()
