@@ -2,6 +2,7 @@ import browser_cookie3
 import os
 from pathlib import Path
 from datetime import datetime
+import base64, hashlib, hmac
 
 BASE_DIR = Path(__file__).resolve().parent
 FLATPAK_FIREFOX_DIR = Path.home() / ".var/app/org.mozilla.firefox/.mozilla/firefox"
@@ -81,6 +82,17 @@ def extract_flatpak_firefox_cookies(domains, profile_careful, profile_careless,
     ok_careful = export_firefox_cookies(domains, profile_careful, output_careful)
     ok_careless = export_firefox_cookies(domains, profile_careless, output_careless)
     return ok_careful and ok_careless
+
+def make_hash(password: str) -> str:
+    salt = os.urandom(16)
+    h = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+    return base64.b64encode(salt + h).decode()
+
+def check_password(password: str, stored: str) -> bool:
+    raw = base64.b64decode(stored)
+    salt, expected = raw[:16], raw[16:]
+    test = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+    return hmac.compare_digest(expected, test)
 
 ################################################
 

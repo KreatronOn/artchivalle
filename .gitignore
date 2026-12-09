@@ -27,3 +27,6 @@ spotify_archive/songs.json
 spotify_archive/ignore/
 
 personal_archive/run_archive.sh
+personal_archive/ignore/
+personal_archive/password.hash
+personal_archive/usb_watcher.log

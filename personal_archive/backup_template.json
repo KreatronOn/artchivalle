@@ -1,0 +1,9 @@
+{
+  "password": "yes",
+  "enabled": true,
+  "jobs": [
+    { "source": "~/Documents", "dest": "backup/Documents" },
+    { "source": "~/archive/tiktok", "dest": "backup/tiktok", "exclude": ["*.part", "*.ytdl"] },
+    { "source": "~/archive/spotify", "dest": "backup/spotify", "mirror": true }
+  ]
+}
