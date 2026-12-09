@@ -1,6 +1,5 @@
 if this isnt spaghetti code than i dont know what is
 
-terminating logic
 really make sure that every tool is installed and that scripts can run them, even from systemd
 platform archivers use 7z as subprocess, but scheduler py7zr, pick one
 
