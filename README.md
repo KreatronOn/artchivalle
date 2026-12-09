@@ -1,6 +1,6 @@
 if this isnt spaghetti code than i dont know what is
 
-terminating logic
+platform archivers use 7z as subprocess, but scheduler py7zr, pick one
 
 Python 3.10+
 pip:    python3 -m pip install -U "yt-dlp[default,curl-cffi]" gallery-dl playwright python-dateutil
